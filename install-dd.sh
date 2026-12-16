@@ -17,7 +17,7 @@
 # 警告：DD 会清除整块硬盘的全部数据（包括所有分区），执行前请备份！
 # 本脚本用 POSIX sh 编写（不用 bash 专有语法），Alpine/Debian 下都能直接跑.
 
-VERSION="1.1.0"
+VERSION="1.2.0"
 
 WORKDIR="/root/.dd"
 
@@ -199,6 +199,83 @@ menu_deps() {
     esac
 }
 
+
+# --- 借鉴 Nori 的开箱即用：保留现有 SSH 端口/公钥与时区 ---
+# 检测当前 SSH 端口：优先 $SSH_CONNECTION（当前会话的服务端端口），
+# 其次 sshd -T，最后 /etc/ssh/sshd_config 的 Port 行。测不到返回空。
+detect_ssh_port() {
+    if [ -n "${SSH_CONNECTION:-}" ]; then
+        _p=$(printf '%s' "$SSH_CONNECTION" | awk '{print $4}')
+        case "$_p" in ''|*[!0-9]*) ;; *) printf '%s' "$_p"; return 0 ;; esac
+    fi
+    if command -v sshd >/dev/null 2>&1; then
+        _p=$(sshd -T 2>/dev/null | awk '$1=="port"{print $2; exit}')
+        case "$_p" in ''|*[!0-9]*) ;; *) printf '%s' "$_p"; return 0 ;; esac
+    fi
+    if [ -r /etc/ssh/sshd_config ]; then
+        _p=$(awk 'tolower($1)=="port"{print $2; exit}' /etc/ssh/sshd_config 2>/dev/null)
+        case "$_p" in ''|*[!0-9]*) ;; *) printf '%s' "$_p"; return 0 ;; esac
+    fi
+    return 1
+}
+
+# 检测当前时区：/etc/localtime 软链指向的 zoneinfo 名，或 /etc/timezone 内容
+detect_tz() {
+    if [ -L /etc/localtime ]; then
+        _t=$(readlink /etc/localtime 2>/dev/null)
+        case "$_t" in
+            */zoneinfo/*) printf '%s' "${_t##*/zoneinfo/}"; return 0 ;;
+        esac
+    fi
+    if [ -r /etc/timezone ]; then
+        _t=$(head -1 /etc/timezone 2>/dev/null)
+        [ -n "$_t" ] && { printf '%s' "$_t"; return 0; }
+    fi
+    return 1
+}
+
+valid_tz() {
+    case "$1" in ''|/*|*..*|*[!A-Za-z0-9/_+-]*) return 1 ;; esac
+    # 本机有 zoneinfo 时再核对存在性；没有就只做格式校验
+    if [ -d /usr/share/zoneinfo ]; then
+        [ -f "/usr/share/zoneinfo/$1" ] || return 1
+    fi
+    return 0
+}
+
+# 现有 authorized_keys 里有没有可用的公钥行（测试可用 DD_AUTHORIZED_KEYS 覆盖路径）
+existing_keys_file() {
+    _f="${DD_AUTHORIZED_KEYS:-/root/.ssh/authorized_keys}"
+    [ -s "$_f" ] && grep -qE '^(ecdsa-sha2-nistp(256|384|521)|ssh-(ed25519|rsa|dss)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) ' "$_f" 2>/dev/null && printf '%s' "$_f"
+}
+
+menu_preserve_key() {
+    # 已指定 --ssh-key/--password 或 --no-preserve-ssh 时不问
+    [ -n "$SSH_KEY" ] && return 0
+    [ -n "$PASSWORD" ] && return 0
+    [ "$NO_PRESERVE_SSH" = "1" ] && return 0
+    [ "$PRESERVE_KEY" = "1" ] && return 0
+    _f=$(existing_keys_file) || return 0
+    if ! _ans=$(ask "检测到现有 SSH 公钥（$_f），重装后保留公钥登录（密码登录将关闭）？[y/n]: " "y"); then
+        die "输入结束，已取消。"
+    fi
+    case "$_ans" in
+        [Nn]|[Nn][Oo]) PRESERVE_KEY=0 ;;
+        *) PRESERVE_KEY=1 ;;
+    esac
+}
+
+# 把现有公钥的纯公钥行写到工作目录，供 --ssh-key 传文件路径
+prepare_preserved_key() {
+    [ "$PRESERVE_KEY" = "1" ] || return 0
+    [ -n "$SSH_KEY" ] && return 0
+    _f=$(existing_keys_file) || die "找不到可保留的 SSH 公钥文件。"
+    mkdir -p "$WORKDIR" || die "无法创建目录 $WORKDIR"
+    grep -E '^(ecdsa-sha2-nistp(256|384|521)|ssh-(ed25519|rsa|dss)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) ' "$_f" > "$WORKDIR/authorized_keys.preserved" || die "读取现有 SSH 公钥失败。"
+    chmod 600 "$WORKDIR/authorized_keys.preserved"
+    SSH_KEY="$WORKDIR/authorized_keys.preserved"
+}
+
 confirm() {
     echo ""
     echo "========== 确认重装 =========="
@@ -206,6 +283,10 @@ confirm() {
     echo "架构：$(arch)"
     echo "主机名：$(hostname 2>/dev/null || echo 未知)"
     if [ "$NO_DEPS" = "1" ]; then echo "基本依赖：不安装"; else echo "基本依赖：安装"; fi
+    echo "SSH 端口：${SSH_PORT:-22}$([ "$SSH_PORT_PRESERVED" = "1" ] && echo '（保留当前端口）')"
+    if [ "$PRESERVE_KEY" = "1" ]; then echo "SSH 登录：保留现有公钥（密码登录关闭）"; fi
+    echo "时区：${TZ_NAME:-Etc/UTC}$([ "$TZ_PRESERVED" = "1" ] && echo '（保留当前时区）')"
+    echo "装后优化：BBR+fq、NTP 对时、常用工具（nano/zip/bc 等）"
     echo ""
     echo "警告：重装会清除整块硬盘的全部数据（包括所有分区）！"
     echo "root 密码：安装时由重装脚本提示输入，留空则随机生成（重装脚本会显示）。"
@@ -362,6 +443,7 @@ Usage: $reinstall_____ anolis      7|8|23
                        For Linux Only:
                        [--no-cloud-kernel]         (only for Debian/Alpine/openSUSE)
                        [--no-deps]                 (skip installing basic dependencies after reinstall)
+                       [--tz TZ]                   (timezone for new system, e.g. Asia/Shanghai)
 
        Manual:         https://github.com/bin456789/reinstall
 
@@ -3930,7 +4012,7 @@ build_extra_cmdline() {
     # https://answers.launchpad.net/ubuntu/+question/249456
     # https://salsa.debian.org/installer-team/rootskel/-/blob/master/src/lib/debian-installer-startup.d/S02module-params?ref_type=heads
     for key in confhome hold force_boot_mode force_cn cloud_image no_cloud_kernel main_disk \
-        force_old_windows_setup no_auto_drivers no_lockout_threshold no_deps \
+        force_old_windows_setup no_auto_drivers no_lockout_threshold no_deps tz \
         elts deb_mirror \
         username ssh_port rdp_port web_port web_path allow_ping; do
         value=${!key}
@@ -5634,6 +5716,14 @@ while true; do
         no_deps=1
         shift
         ;;
+    --tz)
+        # 时区名只允许字母数字和 / _ + -，防止注入 kernel cmdline
+        case "$2" in
+        *[!A-Za-z0-9/_+-]* | '' | /* | *..*) error_and_exit "Invalid $1 value: $2" ;;
+        esac
+        tz=$2
+        shift 2
+        ;;
     --no-auto-drivers)
         no_auto_drivers=1
         shift
@@ -6357,6 +6447,7 @@ dry_run() {
     info "检查模式（不写重装脚本，不重装）"
     echo "目标系统：$OS $VER"
     echo "架构：$(arch)"
+    echo "SSH 端口：${SSH_PORT:-22}，时区：${TZ_NAME:-Etc/UTC}"
     echo "内嵌重装脚本：已内置（不依赖原仓库）"
     _u=$(image_url "$OS" "$VER") || die "无法解析镜像地址：$OS $VER"
     echo "镜像地址：$_u"
@@ -6399,7 +6490,10 @@ usage() {
     --version 版本       目标版本（见上）
     --password 密码      设置 root 密码（不填则由重装脚本提示，留空随机生成）
     --ssh-key 公钥       设置 SSH 登录公钥（用公钥时密码为空）
-    --ssh-port 端口      修改 SSH 端口（默认 22）
+    --ssh-port 端口      修改 SSH 端口（默认保留当前 SSH 端口，测不到用 22）
+    --preserve-ssh-key   保留现有 /root/.ssh/authorized_keys 公钥登录（交互时默认询问）
+    --no-preserve-ssh    不保留现有 SSH 端口和公钥
+    --tz 时区            新系统时区，如 Asia/Shanghai（默认保留当前时区）
     --yes                跳过确认（非交互使用时必须加，否则会取消）
     --no-deps            重装后不安装基本依赖（默认会安装 curl/wget/git/vim 等）
     --dry-run / --check  只检查参数和镜像地址是否可达，不写重装脚本、不重装
@@ -6423,6 +6517,11 @@ SSH_PORT=""
 DRY_RUN=0
 YES=0
 NO_DEPS=0
+PRESERVE_KEY=0
+NO_PRESERVE_SSH=0
+SSH_PORT_PRESERVED=0
+TZ_NAME=""
+TZ_PRESERVED=0
 INTERACTIVE=0
 REINSTALL_SH=""
 
@@ -6441,6 +6540,10 @@ while [ $# -gt 0 ]; do
         --dry-run|--check) DRY_RUN=1; shift ;;
         --yes) YES=1; shift ;;
         --no-deps) NO_DEPS=1; shift ;;
+        --preserve-ssh-key) PRESERVE_KEY=1; shift ;;
+        --no-preserve-ssh) NO_PRESERVE_SSH=1; shift ;;
+        --tz) TZ_NAME="$2"; shift 2 ;;
+        --tz=*) TZ_NAME="${1#--tz=}"; shift ;;
         -h|--help) usage; exit 0 ;;
         --) shift ;;
         -*) die "未知参数：$1（用 --help 查看用法）" ;;
@@ -6485,6 +6588,29 @@ if [ -z "$VER" ]; then
 fi
 is_supported_version "$OS" "$VER" || die "不支持的版本：$OS $VER（支持：alpine $ALPINE_VERSIONS；debian $DEBIAN_VERSIONS）"
 
+# 保留当前 SSH 端口与时区（显式参数优先；--no-preserve-ssh 关闭端口保留）
+if [ -z "$SSH_PORT" ] && [ "$NO_PRESERVE_SSH" != "1" ]; then
+    _detected_port=$(detect_ssh_port || true)
+    if [ -n "$_detected_port" ] && [ "$_detected_port" != "22" ]; then
+        SSH_PORT="$_detected_port"
+        SSH_PORT_PRESERVED=1
+    fi
+fi
+if [ -z "$TZ_NAME" ]; then
+    _detected_tz=$(detect_tz || true)
+    if [ -n "$_detected_tz" ] && valid_tz "$_detected_tz"; then
+        TZ_NAME="$_detected_tz"
+        TZ_PRESERVED=1
+    fi
+fi
+if [ -n "$TZ_NAME" ] && ! valid_tz "$TZ_NAME"; then
+    die "无效时区：$TZ_NAME（例子：Asia/Shanghai、Etc/UTC）"
+fi
+# 非交互 --preserve-ssh-key 但没有可保留的公钥时直接报错，别装完登不进
+if [ "$PRESERVE_KEY" = "1" ] && [ -z "$SSH_KEY" ] && ! existing_keys_file >/dev/null; then
+    die "--preserve-ssh-key：找不到可保留的公钥（${DD_AUTHORIZED_KEYS:-/root/.ssh/authorized_keys} 不存在或无有效公钥行）。"
+fi
+
 if [ "$DRY_RUN" = "1" ]; then
     dry_run
     exit 0
@@ -6492,10 +6618,12 @@ fi
 
 if [ "$INTERACTIVE" = "1" ]; then
     menu_deps
+    menu_preserve_key
 fi
 
 confirm
 extract_upstream
+prepare_preserved_key
 
 # 透传给重装脚本的参数
 set -- "$OS" "$VER"
@@ -6503,6 +6631,7 @@ set -- "$OS" "$VER"
 [ -n "$SSH_KEY" ] && set -- "$@" --ssh-key "$SSH_KEY"
 [ -n "$SSH_PORT" ] && set -- "$@" --ssh-port "$SSH_PORT"
 [ "$NO_DEPS" = "1" ] && set -- "$@" --no-deps
+[ -n "$TZ_NAME" ] && set -- "$@" --tz "$TZ_NAME"
 
 info "正在调用内嵌重装脚本：sh $REINSTALL_SH $*"
 # 用 sh 调用，让重装脚本自己处理没装 bash 的情况（Alpine 下它会自动 apk add bash 再重进）

@@ -9,6 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$SCRIPT_DIR/install-dd.sh"
 FAKE="$SCRIPT_DIR/tests/fake-reinstall.sh"
 README="$SCRIPT_DIR/README.md"
+export DD_AUTHORIZED_KEYS=/nonexistent/dd-test-authorized_keys
 
 PASS=0
 FAIL=0
@@ -194,7 +195,7 @@ else
     bad "T64 embedded --no-deps parsed and added to extra cmdline"
 fi
 # Debian preseed: late_command installs deps, guarded by no_deps
-if grep -q 'no_deps' "$SCRIPT_DIR/conf/debian.cfg" && grep -q 'in-target env DEBIAN_FRONTEND=noninteractive apt-get install -y curl wget git vim htop unzip jq socat ca-certificates gnupg openssl iproute2 iptables net-tools dnsutils lsof sudo' "$SCRIPT_DIR/conf/debian.cfg"; then
+if grep -q 'no_deps' "$SCRIPT_DIR/conf/debian.cfg" && grep -q 'in-target env DEBIAN_FRONTEND=noninteractive apt-get install -y curl wget git vim nano htop zip unzip jq bc socat ca-certificates gnupg openssl iproute2 iptables net-tools dnsutils lsof sudo' "$SCRIPT_DIR/conf/debian.cfg"; then
     ok "T65 debian.cfg late_command installs base deps (guarded)"
 else
     bad "T65 debian.cfg late_command installs base deps (guarded)"
@@ -560,6 +561,45 @@ if grep -q 'https://raw.githubusercontent.com/bestmiao/dd/main/conf/debian.cfg' 
 else
     bad "T101 wrapper preseed URL matches embedded confhome"
 fi
+
+echo "=== Nori-inspired: preserve SSH port/key, timezone, BBR ==="
+# T102: current SSH port (from SSH_CONNECTION) is preserved by default
+run_case "T102 ssh port preserved" 0 "--ssh-port 2222" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" SSH_CONNECTION="1.2.3.4 50000 5.6.7.8 2222" sh "$SCRIPT" debian 13 --yes
+# T103: --no-preserve-ssh disables port preservation
+_out=$(env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" SSH_CONNECTION="1.2.3.4 50000 5.6.7.8 2222" sh "$SCRIPT" debian 13 --yes --no-preserve-ssh 2>&1)
+if printf '%s' "$_out" | grep -q "FAKE-UPSTREAM ARGS: debian 13" && ! printf '%s' "$_out" | grep -q -- "--ssh-port"; then
+    ok "T103 --no-preserve-ssh keeps default port"
+else bad "T103 --no-preserve-ssh keeps default port"; echo "  out: $(printf '%s' "$_out" | tail -3)"; fi
+# T104: explicit --ssh-port wins over preserved
+run_case "T104 explicit ssh-port wins" 0 "--ssh-port 2200" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" SSH_CONNECTION="1.2.3.4 50000 5.6.7.8 2222" sh "$SCRIPT" debian 13 --yes --ssh-port 2200
+# T105: --tz forwarded; invalid tz rejected
+run_case "T105 --tz forwarded" 0 "--tz Asia/Shanghai" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" alpine 3.25 --yes --tz Asia/Shanghai
+run_case "T106 invalid --tz rejected" nonzero "无效时区" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13 --yes --tz 'Bad;Zone'
+# T107: --preserve-ssh-key forwards cleaned key file; missing keys error out
+_keys=$(mktemp)
+printf '%s\n' 'ssh-ed25519 AAAATESTKEY test@host' '# comment' 'command="x" ssh-rsa AAAABAD' > "$_keys"
+run_case "T107 preserve-ssh-key forwarded" 0 "authorized_keys.preserved" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" DD_AUTHORIZED_KEYS="$_keys" sh "$SCRIPT" debian 13 --yes --preserve-ssh-key
+if grep -q "AAAATESTKEY" /root/.dd/authorized_keys.preserved && ! grep -q "AAAABAD" /root/.dd/authorized_keys.preserved; then
+    ok "T108 preserved keys cleaned to pure key lines"
+else bad "T108 preserved keys cleaned to pure key lines"; fi
+rm -f "$_keys"
+run_case "T109 preserve-ssh-key without keys rejected" nonzero "找不到可保留的公钥" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes --preserve-ssh-key
+# T110: embedded --tz parsed and added to extra cmdline
+if grep -q "no_lockout_threshold no_deps tz" "$SCRIPT" && grep -q -- "--tz)" "$SCRIPT"; then
+    ok "T110 embedded --tz parsed and added to extra cmdline"
+else bad "T110 embedded --tz parsed and added to extra cmdline"; fi
+# T111: BBR+fq written for both Debian and Alpine targets
+if grep -q "99-dd-bbr.conf" "$SCRIPT_DIR/conf/debian.cfg" && grep -q "99-dd-bbr.conf" "$SCRIPT_DIR/conf/trans.sh" && grep -q "tcp_congestion_control=bbr" "$SCRIPT_DIR/conf/debian.cfg"; then
+    ok "T111 BBR+fq sysctl for debian and alpine"
+else bad "T111 BBR+fq sysctl for debian and alpine"; fi
+# T112: timezone applied in target (debian late_command + alpine setup-timezone)
+if grep -q 'usr/share/zoneinfo/$tz' "$SCRIPT_DIR/conf/debian.cfg" && grep -q 'setup-timezone -i "${tz:-Etc/UTC}"' "$SCRIPT_DIR/conf/trans.sh"; then
+    ok "T112 timezone applied in target system"
+else bad "T112 timezone applied in target system"; fi
+# T113: help documents new options
+if sh "$SCRIPT" --help 2>&1 | grep -q -- "--preserve-ssh-key" && sh "$SCRIPT" --help 2>&1 | grep -q -- "--tz"; then
+    ok "T113 --help documents preserve/tz options"
+else bad "T113 --help documents preserve/tz options"; fi
 
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
 rm -rf /root/.dd

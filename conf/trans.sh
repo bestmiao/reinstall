@@ -1809,15 +1809,19 @@ install_alpine() {
 
     # 安装其他部件
     chroot /os setup-keymap us us
-    chroot /os setup-timezone -i Etc/UTC
+    chroot /os setup-timezone -i "${tz:-Etc/UTC}" || chroot /os setup-timezone -i Etc/UTC
     # 默认是 busybox ntp
     printf '\n' | chroot /os setup-ntp || true
 
     # 默认安装基本依赖（extra_no_deps=1 时跳过；失败不中断安装）
     if [ "${no_deps:-}" != 1 ]; then
         chroot /os apk update || true
-        chroot /os apk add curl wget git vim htop unzip jq socat ca-certificates gnupg openssl iproute2 iptables bind-tools lsof sudo || echo "warning: base deps install failed"
+        chroot /os apk add curl wget git vim nano htop zip unzip jq bc socat ca-certificates gnupg openssl iproute2 iptables bind-tools lsof sudo || echo "warning: base deps install failed"
     fi
+
+    # 默认开启 BBR + fq（借鉴 Nori 开箱即用；写 sysctl.d 开机生效）
+    mkdir -p /os/etc/sysctl.d
+    printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' >/os/etc/sysctl.d/99-dd-bbr.conf
 
     # 升内核到本版仓库最新（只升内核包；--no-deps 时也做，不属于基本依赖）
     upgrade_kernel_alpine "$kernel_flavor"
@@ -2409,9 +2413,9 @@ basic_init() {
     # debian 11 没有 systemd-firstboot
     if is_have_cmd_on_disk $os_dir systemd-firstboot; then
         if chroot $os_dir systemd-firstboot --help | grep -wq '\--force'; then
-            chroot $os_dir systemd-firstboot --timezone=Etc/UTC --force
+            chroot $os_dir systemd-firstboot --timezone="${tz:-Etc/UTC}" --force
         else
-            chroot $os_dir systemd-firstboot --timezone=Etc/UTC
+            chroot $os_dir systemd-firstboot --timezone="${tz:-Etc/UTC}"
         fi
     fi
 
