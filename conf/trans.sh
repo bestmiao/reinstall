@@ -1821,7 +1821,7 @@ install_alpine() {
 
     # 默认开启 BBR + fq（借鉴 Nori 开箱即用；写 sysctl.d 开机生效）
     mkdir -p /os/etc/sysctl.d
-    printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' >/os/etc/sysctl.d/99-dd-bbr.conf
+    printf 'net.core.default_qdisc=fq\nnet.ipv4.tcp_congestion_control=bbr\n' >/os/etc/sysctl.d/99-reinstall-bbr.conf
 
     # 升内核到本版仓库最新（只升内核包；--no-deps 时也做，不属于基本依赖）
     upgrade_kernel_alpine "$kernel_flavor"

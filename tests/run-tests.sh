@@ -1,15 +1,15 @@
 #!/bin/bash
-# Tests for install-dd.sh — safe: never performs a real DD.
-# Uses DD_FAKE_EUID=0 to simulate root, and DD_REINSTALL_SH to substitute a
+# Tests for install.sh — safe: never performs a real reinstall.
+# Uses REINSTALL_FAKE_EUID=0 to simulate root, and REINSTALL_OVERRIDE_SH to substitute a
 # fake reinstall script, so the full --yes path can be tested without touching
-# the bootloader. The real reinstall logic is embedded in install-dd.sh.
+# the bootloader. The real reinstall logic is embedded in install.sh.
 # Run: bash tests/run-tests.sh
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-SCRIPT="$SCRIPT_DIR/install-dd.sh"
+SCRIPT="$SCRIPT_DIR/install.sh"
 FAKE="$SCRIPT_DIR/tests/fake-reinstall.sh"
 README="$SCRIPT_DIR/README.md"
-export DD_AUTHORIZED_KEYS=/nonexistent/dd-test-authorized_keys
+export REINSTALL_AUTHORIZED_KEYS=/nonexistent/reinstall-test-authorized_keys
 
 PASS=0
 FAIL=0
@@ -74,40 +74,40 @@ fi
 
 echo "=== help / root / args ==="
 run_case "T01 --help exits 0" 0 "alpine" sh "$SCRIPT" --help
-run_case "T02 non-root refused" nonzero "root" env DD_FAKE_EUID=1000 sh "$SCRIPT" debian 13
-run_case "T03 invalid OS rejected" nonzero "不支持" env DD_FAKE_EUID=0 sh "$SCRIPT" windows
-run_case "T04 invalid version rejected" nonzero "不支持" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 99 --dry-run
-run_case "T05 unknown flag rejected" nonzero "未知参数" env DD_FAKE_EUID=0 sh "$SCRIPT" --bogus
-run_case "T06 extra positional rejected" nonzero "多余参数" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13 extra
+run_case "T02 non-root refused" nonzero "root" env REINSTALL_FAKE_EUID=1000 sh "$SCRIPT" debian 13
+run_case "T03 invalid OS rejected" nonzero "不支持" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" windows
+run_case "T04 invalid version rejected" nonzero "不支持" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" debian 99 --dry-run
+run_case "T05 unknown flag rejected" nonzero "未知参数" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --bogus
+run_case "T06 extra positional rejected" nonzero "多余参数" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" debian 13 extra
 
 echo "=== menu parsing (dry-run) ==="
-run_pipe "T10 menu 1 + default -> alpine 3.25" 0 "alpine 3.25" "1\n\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
-run_pipe "T11 menu invalid then 2 -> debian 13" 0 "debian 13" "9\n2\n\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
-run_pipe "T12 menu 2 + version 12 -> debian 12" 0 "debian 12" "2\n12\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
-run_pipe "T13 menu 3 now invalid, then 1 -> alpine 3.25" 0 "alpine 3.25" "3\n1\n\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
-run_pipe "T14 menu invalid version rejected" nonzero "不支持" "2\n99\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
-run_pipe "T15 menu EOF aborts (no infinite loop)" nonzero "已取消" "" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
-run_pipe "T16 menu 2 + version 11 -> debian 11" 0 "debian 11" "2\n11\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
-run_pipe "T17 menu 1 + version 3.24 -> alpine 3.24" 0 "alpine 3.24" "1\n3.24\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
-run_pipe "T18 menu ubuntu text rejected as invalid" 0 "输入无效" "ubuntu\n1\n\n" env DD_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T10 menu 1 + default -> alpine 3.25" 0 "alpine 3.25" "1\n\n" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T11 menu invalid then 2 -> debian 13" 0 "debian 13" "9\n2\n\n" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T12 menu 2 + version 12 -> debian 12" 0 "debian 12" "2\n12\n" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T13 menu 3 now invalid, then 1 -> alpine 3.25" 0 "alpine 3.25" "3\n1\n\n" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T14 menu invalid version rejected" nonzero "不支持" "2\n99\n" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T15 menu EOF aborts (no infinite loop)" nonzero "已取消" "" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T16 menu 2 + version 11 -> debian 11" 0 "debian 11" "2\n11\n" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T17 menu 1 + version 3.24 -> alpine 3.24" 0 "alpine 3.24" "1\n3.24\n" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --dry-run
+run_pipe "T18 menu ubuntu text rejected as invalid" 0 "输入无效" "ubuntu\n1\n\n" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --dry-run
 
 echo "=== CLI dry-run (URL reachability) ==="
-run_case "T20 CLI debian 13" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13 --dry-run
-run_case "T21 CLI debian 12" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 12 --dry-run
-run_case "T22 CLI --os ubuntu rejected" nonzero "不支持" env DD_FAKE_EUID=0 sh "$SCRIPT" --os ubuntu --version 24.04 --dry-run
-run_case "T23 CLI ubuntu positional rejected" nonzero "不支持" env DD_FAKE_EUID=0 sh "$SCRIPT" ubuntu 22.04 --dry-run
-run_case "T24 CLI alpine 3.25" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" alpine 3.25 --dry-run
-run_case "T25 CLI alpine 3.24" 0 "检查通过" env DD_FAKE_EUID=0 sh "$SCRIPT" alpine --version 3.24 --dry-run
-run_case "T26 uppercase OS normalized" 0 "debian 13" env DD_FAKE_EUID=0 sh "$SCRIPT" Debian 13 --dry-run
-run_case "T27 CLI --os=ubuntu rejected" nonzero "不支持" env DD_FAKE_EUID=0 sh "$SCRIPT" --os=ubuntu --dry-run
+run_case "T20 CLI debian 13" 0 "检查通过" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" debian 13 --dry-run
+run_case "T21 CLI debian 12" 0 "检查通过" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" debian 12 --dry-run
+run_case "T22 CLI --os ubuntu rejected" nonzero "不支持" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --os ubuntu --version 24.04 --dry-run
+run_case "T23 CLI ubuntu positional rejected" nonzero "不支持" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" ubuntu 22.04 --dry-run
+run_case "T24 CLI alpine 3.25" 0 "检查通过" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" alpine 3.25 --dry-run
+run_case "T25 CLI alpine 3.24" 0 "检查通过" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" alpine --version 3.24 --dry-run
+run_case "T26 uppercase OS normalized" 0 "debian 13" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" Debian 13 --dry-run
+run_case "T27 CLI --os=ubuntu rejected" nonzero "不支持" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" --os=ubuntu --dry-run
 
 echo "=== confirmation gate (must not reach download) ==="
-run_pipe "T30 confirm 'no' aborts" nonzero "已取消" "no\n" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13
-run_case "T31 confirm EOF aborts" nonzero "已取消" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13
-run_pipe "T32 confirm 'Y' proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "Y\n" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13
-run_pipe "T33 confirm 'YES' proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "YES\n" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13
-run_pipe "T34 confirm 'y' proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "y\n" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13
-run_pipe "T35 confirm empty (Enter) proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "\n" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13
+run_pipe "T30 confirm 'no' aborts" nonzero "已取消" "no\n" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" debian 13
+run_case "T31 confirm EOF aborts" nonzero "已取消" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" debian 13
+run_pipe "T32 confirm 'Y' proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "Y\n" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" debian 13
+run_pipe "T33 confirm 'YES' proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "YES\n" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" debian 13
+run_pipe "T34 confirm 'y' proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "y\n" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" debian 13
+run_pipe "T35 confirm empty (Enter) proceeds" 0 "FAKE-UPSTREAM ARGS: debian 13" "\n" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" debian 13
 if grep -q '确认重装请输入 y（其他输入取消）' "$SCRIPT"; then
     ok "T36 confirm prompt shows lowercase y default"
 else
@@ -115,11 +115,11 @@ else
 fi
 
 echo "=== full path with fake reinstall script ==="
-run_case "T40 --yes runs fake reinstall" 0 "FAKE-UPSTREAM ARGS: debian 13" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes
-run_case "T41 --yes post-run instructions" 0 "已设置重装" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes
-run_case "T42 options forwarded" 0 "FAKE-UPSTREAM ARGS: debian 12 --password Secret123 --ssh-port 2222" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 12 --yes --password Secret123 --ssh-port 2222
-run_case "T43 ssh-key forwarded" 0 "--ssh-key ssh-ed25519 AAAA" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" alpine 3.25 --yes --ssh-key "ssh-ed25519 AAAA"
-run_case "T44 missing fake reinstall fails" nonzero "测试覆盖脚本复制失败" env DD_FAKE_EUID=0 DD_REINSTALL_SH="/nonexistent/fake.sh" sh "$SCRIPT" debian 13 --yes
+run_case "T40 --yes runs fake reinstall" 0 "FAKE-UPSTREAM ARGS: debian 13" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" debian 13 --yes
+run_case "T41 --yes post-run instructions" 0 "已设置重装" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" debian 13 --yes
+run_case "T42 options forwarded" 0 "FAKE-UPSTREAM ARGS: debian 12 --password Secret123 --ssh-port 2222" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" debian 12 --yes --password Secret123 --ssh-port 2222
+run_case "T43 ssh-key forwarded" 0 "--ssh-key ssh-ed25519 AAAA" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" alpine 3.25 --yes --ssh-key "ssh-ed25519 AAAA"
+run_case "T44 missing fake reinstall fails" nonzero "测试覆盖脚本复制失败" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="/nonexistent/fake.sh" sh "$SCRIPT" debian 13 --yes
 
 echo "=== embedded self-contained ==="
 if grep -q "confhome=https://raw.githubusercontent.com/bestmiao/reinstall/main/conf" "$SCRIPT"; then
@@ -134,18 +134,18 @@ else
 fi
 # The embedded reinstall.sh must be intact: extract the heredoc and compare
 # against the reference copy (with the confhome redirect applied).
-if sed -n "/^    cat > \"\$_target\" <<'DD_EMBEDDED_REINSTALL_EOF'/,/^DD_EMBEDDED_REINSTALL_EOF$/p" "$SCRIPT" | sed '1d;$d' > /tmp/dd-test-extracted.sh && bash -n /tmp/dd-test-extracted.sh && grep -q "SCRIPT_VERSION=" /tmp/dd-test-extracted.sh && grep -q "verify_os_name" /tmp/dd-test-extracted.sh; then
+if sed -n "/^    cat > \"\$_target\" <<'EMBEDDED_REINSTALL_EOF'/,/^EMBEDDED_REINSTALL_EOF$/p" "$SCRIPT" | sed '1d;$d' > /tmp/reinstall-test-extracted.sh && bash -n /tmp/reinstall-test-extracted.sh && grep -q "SCRIPT_VERSION=" /tmp/reinstall-test-extracted.sh && grep -q "verify_os_name" /tmp/reinstall-test-extracted.sh; then
     ok "T47 embedded reinstall.sh extracts and passes bash -n"
 else
     bad "T47 embedded reinstall.sh extracts and passes bash -n"
 fi
-rm -f /tmp/dd-test-extracted.sh
+rm -f /tmp/reinstall-test-extracted.sh
 
 echo "=== README ==="
-if grep -q "raw.githubusercontent.com/bestmiao/reinstall/main/install-dd.sh" "$README"; then
-    ok "T50 README has dd one-click URL"
+if grep -q "raw.githubusercontent.com/bestmiao/reinstall/main/install.sh" "$README"; then
+    ok "T50 README has reinstall one-click URL"
 else
-    bad "T50 README has dd one-click URL"
+    bad "T50 README has reinstall one-click URL"
 fi
 if [ "$(grep -vc '```' "$README")" -eq 1 ]; then
     ok "T51 README only the one-click command"
@@ -170,18 +170,18 @@ else
 fi
 
 echo "=== post-install basic deps (default on, --no-deps to skip) ==="
-run_case "T60 --no-deps forwarded to reinstall" 0 "--no-deps" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes --no-deps
+run_case "T60 --no-deps forwarded to reinstall" 0 "--no-deps" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" debian 13 --yes --no-deps
 # Default (no --no-deps): fake must receive exactly "debian 13" with no --no-deps
-_out=$(env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes 2>&1)
+_out=$(env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" debian 13 --yes 2>&1)
 if printf '%s' "$_out" | grep -q "FAKE-UPSTREAM ARGS: debian 13" && ! printf '%s' "$_out" | grep -q -- "--no-deps"; then
     ok "T61 default does not pass --no-deps"
 else
     bad "T61 default does not pass --no-deps"
     echo "  out: $(printf '%s' "$_out" | tail -3)"
 fi
-run_pipe "T62 menu deps N skips" 0 "--no-deps" "2\n13\nn\nY\n" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT"
+run_pipe "T62 menu deps N skips" 0 "--no-deps" "2\n13\nn\nY\n" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT"
 # Menu deps default (Enter) installs: fake args must not contain --no-deps
-_out=$(printf '%b' "2\n13\n\nY\n" | env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" 2>&1)
+_out=$(printf '%b' "2\n13\n\nY\n" | env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" 2>&1)
 if printf '%s' "$_out" | grep -q "FAKE-UPSTREAM ARGS: debian 13" && ! printf '%s' "$_out" | grep -q -- "--no-deps"; then
     ok "T63 menu deps default installs"
 else
@@ -266,9 +266,9 @@ fi
 # Root password: save_password generates a yescrypt hash (Debian 13 native format)
 # and the yescrypt block must not be disabled behind "if false"
 if grep -q 'password-linux-yescrypt' "$SCRIPT" && ! grep -A3 '# yescrypt' "$SCRIPT" | grep -q 'if false'; then
-    ok "T76 install-dd.sh generates yescrypt password hash"
+    ok "T76 install.sh generates yescrypt password hash"
 else
-    bad "T76 install-dd.sh generates yescrypt password hash"
+    bad "T76 install.sh generates yescrypt password hash"
 fi
 # Debian preseed: password_hash_for_preseed prefers the yescrypt hash when present
 if grep -q 'password_hash_for_preseed=$(cat /configs/password-linux-yescrypt)' "$SCRIPT_DIR/conf/debian.cfg"; then
@@ -542,14 +542,14 @@ else
 fi
 rm -rf "$_sim2"
 # T99/T100: wrapper --dry-run 会先检查 preseed 地址（debian 查、alpine 不查）。
-_out=$(env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13 --dry-run 2>&1)
+_out=$(env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" debian 13 --dry-run 2>&1)
 if printf '%s' "$_out" | grep -q "preseed 地址可达"; then
     ok "T99 dry-run debian checks preseed URL reachable"
 else
     bad "T99 dry-run debian checks preseed URL reachable"
     echo "  out: $(printf '%s' "$_out" | tail -3)"
 fi
-_out=$(env DD_FAKE_EUID=0 sh "$SCRIPT" alpine 3.25 --dry-run 2>&1)
+_out=$(env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" alpine 3.25 --dry-run 2>&1)
 if printf '%s' "$_out" | grep -q "preseed"; then
     bad "T100 dry-run alpine does not check preseed"
 else
@@ -564,32 +564,32 @@ fi
 
 echo "=== Nori-inspired: preserve SSH port/key, timezone, BBR ==="
 # T102: current SSH port (from SSH_CONNECTION) is preserved by default
-run_case "T102 ssh port preserved" 0 "--ssh-port 2222" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" SSH_CONNECTION="1.2.3.4 50000 5.6.7.8 2222" sh "$SCRIPT" debian 13 --yes
+run_case "T102 ssh port preserved" 0 "--ssh-port 2222" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" SSH_CONNECTION="1.2.3.4 50000 5.6.7.8 2222" sh "$SCRIPT" debian 13 --yes
 # T103: --no-preserve-ssh disables port preservation
-_out=$(env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" SSH_CONNECTION="1.2.3.4 50000 5.6.7.8 2222" sh "$SCRIPT" debian 13 --yes --no-preserve-ssh 2>&1)
+_out=$(env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" SSH_CONNECTION="1.2.3.4 50000 5.6.7.8 2222" sh "$SCRIPT" debian 13 --yes --no-preserve-ssh 2>&1)
 if printf '%s' "$_out" | grep -q "FAKE-UPSTREAM ARGS: debian 13" && ! printf '%s' "$_out" | grep -q -- "--ssh-port"; then
     ok "T103 --no-preserve-ssh keeps default port"
 else bad "T103 --no-preserve-ssh keeps default port"; echo "  out: $(printf '%s' "$_out" | tail -3)"; fi
 # T104: explicit --ssh-port wins over preserved
-run_case "T104 explicit ssh-port wins" 0 "--ssh-port 2200" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" SSH_CONNECTION="1.2.3.4 50000 5.6.7.8 2222" sh "$SCRIPT" debian 13 --yes --ssh-port 2200
+run_case "T104 explicit ssh-port wins" 0 "--ssh-port 2200" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" SSH_CONNECTION="1.2.3.4 50000 5.6.7.8 2222" sh "$SCRIPT" debian 13 --yes --ssh-port 2200
 # T105: --tz forwarded; invalid tz rejected
-run_case "T105 --tz forwarded" 0 "--tz Asia/Shanghai" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" alpine 3.25 --yes --tz Asia/Shanghai
-run_case "T106 invalid --tz rejected" nonzero "无效时区" env DD_FAKE_EUID=0 sh "$SCRIPT" debian 13 --yes --tz 'Bad;Zone'
+run_case "T105 --tz forwarded" 0 "--tz Asia/Shanghai" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" alpine 3.25 --yes --tz Asia/Shanghai
+run_case "T106 invalid --tz rejected" nonzero "无效时区" env REINSTALL_FAKE_EUID=0 sh "$SCRIPT" debian 13 --yes --tz 'Bad;Zone'
 # T107: --preserve-ssh-key forwards cleaned key file; missing keys error out
 _keys=$(mktemp)
 printf '%s\n' 'ssh-ed25519 AAAATESTKEY test@host' '# comment' 'command="x" ssh-rsa AAAABAD' > "$_keys"
-run_case "T107 preserve-ssh-key forwarded" 0 "authorized_keys.preserved" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" DD_AUTHORIZED_KEYS="$_keys" sh "$SCRIPT" debian 13 --yes --preserve-ssh-key
-if grep -q "AAAATESTKEY" /root/.dd/authorized_keys.preserved && ! grep -q "AAAABAD" /root/.dd/authorized_keys.preserved; then
+run_case "T107 preserve-ssh-key forwarded" 0 "authorized_keys.preserved" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" REINSTALL_AUTHORIZED_KEYS="$_keys" sh "$SCRIPT" debian 13 --yes --preserve-ssh-key
+if grep -q "AAAATESTKEY" /root/.reinstall/authorized_keys.preserved && ! grep -q "AAAABAD" /root/.reinstall/authorized_keys.preserved; then
     ok "T108 preserved keys cleaned to pure key lines"
 else bad "T108 preserved keys cleaned to pure key lines"; fi
 rm -f "$_keys"
-run_case "T109 preserve-ssh-key without keys rejected" nonzero "找不到可保留的公钥" env DD_FAKE_EUID=0 DD_REINSTALL_SH="$FAKE" sh "$SCRIPT" debian 13 --yes --preserve-ssh-key
+run_case "T109 preserve-ssh-key without keys rejected" nonzero "找不到可保留的公钥" env REINSTALL_FAKE_EUID=0 REINSTALL_OVERRIDE_SH="$FAKE" sh "$SCRIPT" debian 13 --yes --preserve-ssh-key
 # T110: embedded --tz parsed and added to extra cmdline
 if grep -q "no_lockout_threshold no_deps tz" "$SCRIPT" && grep -q -- "--tz)" "$SCRIPT"; then
     ok "T110 embedded --tz parsed and added to extra cmdline"
 else bad "T110 embedded --tz parsed and added to extra cmdline"; fi
 # T111: BBR+fq written for both Debian and Alpine targets
-if grep -q "99-dd-bbr.conf" "$SCRIPT_DIR/conf/debian.cfg" && grep -q "99-dd-bbr.conf" "$SCRIPT_DIR/conf/trans.sh" && grep -q "tcp_congestion_control=bbr" "$SCRIPT_DIR/conf/debian.cfg"; then
+if grep -q "99-reinstall-bbr.conf" "$SCRIPT_DIR/conf/debian.cfg" && grep -q "99-reinstall-bbr.conf" "$SCRIPT_DIR/conf/trans.sh" && grep -q "tcp_congestion_control=bbr" "$SCRIPT_DIR/conf/debian.cfg"; then
     ok "T111 BBR+fq sysctl for debian and alpine"
 else bad "T111 BBR+fq sysctl for debian and alpine"; fi
 # T112: timezone applied in target (debian late_command + alpine setup-timezone)
@@ -602,7 +602,7 @@ if sh "$SCRIPT" --help 2>&1 | grep -q -- "--preserve-ssh-key" && sh "$SCRIPT" --
 else bad "T113 --help documents preserve/tz options"; fi
 
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
-rm -rf /root/.dd
+rm -rf /root/.reinstall
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL TOTAL=$((PASS+FAIL))"
