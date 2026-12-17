@@ -7,7 +7,7 @@
 # extract_upstream），运行时直接写出使用，不再从上游下载主脚本。
 # 上游的 GPL-3.0 许可证与署名保留在内嵌代码的头部。
 # 辅助配置文件（trans.sh、debian.cfg 等）改从本仓库
-# bestmiao/dd 的 conf/ 目录获取，不再依赖原仓库。
+# bestmiao/reinstall 的 conf/ 目录获取，不再依赖原仓库。
 # 重装逻辑、镜像下载、网络配置由内嵌的上游代码处理。
 # 本脚本只做：选系统 → 确认 → 写出内嵌脚本 → 调用。
 #
@@ -327,9 +327,9 @@ extract_upstream() {
 # alpine 默认没有 bash，因此 shebang 用 sh，再 exec 切换到 bash
 
 set -eE
-# confhome 已改为本仓库 bestmiao/dd 的 conf/ 目录，不再用原仓库。
-confhome=https://raw.githubusercontent.com/bestmiao/dd/main/conf
-confhome_cn=https://raw.githubusercontent.com/bestmiao/dd/main/conf
+# confhome 已改为本仓库 bestmiao/reinstall 的 conf/ 目录，不再用原仓库。
+confhome=https://raw.githubusercontent.com/bestmiao/reinstall/main/conf
+confhome_cn=https://raw.githubusercontent.com/bestmiao/reinstall/main/conf
 # confhome_cn=https://www.ghproxy.cc/https://raw.githubusercontent.com/bin456789/reinstall/main
 
 # 用于判断 reinstall.sh 和 trans.sh 是否兼容
@@ -6461,7 +6461,7 @@ dry_run() {
     # 不要等到写了引导项、重启后才发现。地址须与内嵌脚本里的 confhome
     # 保持一致（conf/debian.cfg）。
     if [ "$OS" = "debian" ]; then
-        _p="https://raw.githubusercontent.com/bestmiao/dd/main/conf/debian.cfg"
+        _p="https://raw.githubusercontent.com/bestmiao/reinstall/main/conf/debian.cfg"
         if http_ok "$_p"; then
             echo "preseed 地址可达：OK"
         else

@@ -122,12 +122,12 @@ run_case "T43 ssh-key forwarded" 0 "--ssh-key ssh-ed25519 AAAA" env DD_FAKE_EUID
 run_case "T44 missing fake reinstall fails" nonzero "测试覆盖脚本复制失败" env DD_FAKE_EUID=0 DD_REINSTALL_SH="/nonexistent/fake.sh" sh "$SCRIPT" debian 13 --yes
 
 echo "=== embedded self-contained ==="
-if grep -q "confhome=https://raw.githubusercontent.com/bestmiao/dd/main/conf" "$SCRIPT"; then
-    ok "T45 embedded confhome points to bestmiao/dd"
+if grep -q "confhome=https://raw.githubusercontent.com/bestmiao/reinstall/main/conf" "$SCRIPT"; then
+    ok "T45 embedded confhome points to bestmiao/reinstall"
 else
-    bad "T45 embedded confhome points to bestmiao/dd"
+    bad "T45 embedded confhome points to bestmiao/reinstall"
 fi
-if grep -q "^confhome=https://raw.githubusercontent.com/bestmiao/dd/main/conf" "$SCRIPT" && grep -q "^confhome_cn=https://raw.githubusercontent.com/bestmiao/dd/main/conf" "$SCRIPT" && ! grep -q "^confhome=https://raw.githubusercontent.com/bin456789" "$SCRIPT" && ! grep -q "^confhome_cn=https://cnb.cool/bin456789" "$SCRIPT"; then
+if grep -q "^confhome=https://raw.githubusercontent.com/bestmiao/reinstall/main/conf" "$SCRIPT" && grep -q "^confhome_cn=https://raw.githubusercontent.com/bestmiao/reinstall/main/conf" "$SCRIPT" && ! grep -q "^confhome=https://raw.githubusercontent.com/bin456789" "$SCRIPT" && ! grep -q "^confhome_cn=https://cnb.cool/bin456789" "$SCRIPT"; then
     ok "T46 embedded confhome no longer points to upstream"
 else
     bad "T46 embedded confhome no longer points to upstream"
@@ -142,7 +142,7 @@ fi
 rm -f /tmp/dd-test-extracted.sh
 
 echo "=== README ==="
-if grep -q "raw.githubusercontent.com/bestmiao/dd/main/install-dd.sh" "$README"; then
+if grep -q "raw.githubusercontent.com/bestmiao/reinstall/main/install-dd.sh" "$README"; then
     ok "T50 README has dd one-click URL"
 else
     bad "T50 README has dd one-click URL"
@@ -153,7 +153,7 @@ else
     bad "T51 README only the one-click command"
 fi
 
-echo "=== conf files (vendored, bestmiao/dd) ==="
+echo "=== conf files (vendored, bestmiao/reinstall) ==="
 _conf_ok=1
 for _f in trans.sh initrd-network.sh debian.cfg fix-eth-name.sh fix-eth-name.service get-xda.sh ttys.sh; do
     [ -f "$SCRIPT_DIR/conf/$_f" ] || _conf_ok=0
@@ -556,7 +556,7 @@ else
     ok "T100 dry-run alpine does not check preseed"
 fi
 # T101: wrapper 里写死的 preseed 地址须与内嵌脚本的 confhome 一致。
-if grep -q 'https://raw.githubusercontent.com/bestmiao/dd/main/conf/debian.cfg' "$SCRIPT" && grep -q '^confhome=https://raw.githubusercontent.com/bestmiao/dd/main/conf$' "$SCRIPT"; then
+if grep -q 'https://raw.githubusercontent.com/bestmiao/reinstall/main/conf/debian.cfg' "$SCRIPT" && grep -q '^confhome=https://raw.githubusercontent.com/bestmiao/reinstall/main/conf$' "$SCRIPT"; then
     ok "T101 wrapper preseed URL matches embedded confhome"
 else
     bad "T101 wrapper preseed URL matches embedded confhome"
