@@ -5466,6 +5466,8 @@ web-port:|http-port:
 frpc-conf:|frpc-config:
 hold:
 target-disk:
+tz:
+no-deps
 EOF
 
     cat <<EOF |

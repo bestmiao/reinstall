@@ -600,6 +600,23 @@ else bad "T112 timezone applied in target system"; fi
 if sh "$SCRIPT" --help 2>&1 | grep -q -- "--preserve-ssh-key" && sh "$SCRIPT" --help 2>&1 | grep -q -- "--tz"; then
     ok "T113 --help documents preserve/tz options"
 else bad "T113 --help documents preserve/tz options"; fi
+# T114: embedded getopt actually accepts --tz/--no-deps (regression: case existed
+# but get_long_opts_linux lacked them -> "unrecognized option: tz" on real VPS).
+# Extract the embedded script + its get_long_opts functions and run getopt the
+# same two passes the embedded script does.
+_emb=$(mktemp); _opts=$(mktemp)
+sed -n "/<<'EMBEDDED_REINSTALL_EOF'/,/^EMBEDDED_REINSTALL_EOF$/p" "$SCRIPT" | sed '1d;$d' > "$_emb"
+{ awk '/^del_empty_lines\(\)/,/^}/' "$_emb"
+  awk '/^get_long_opts_generic\(\)/,/^get_long_opts\(\)/' "$_emb" | sed '$d'
+  awk '/^get_long_opts\(\)/,/^}/' "$_emb"
+  echo 'getopt -n test -o "h,x" --long "$(get_long_opts)" -- alpine 3.25 --tz Etc/UTC --no-deps >/dev/null || exit 1'
+  echo 'getopt -n test -o "h,x" --long "$(get_long_opts alpine)" -- --tz Etc/UTC --no-deps >/dev/null || exit 1'
+  echo 'getopt -n test -o "h,x" --long "$(get_long_opts debian)" -- --tz Asia/Shanghai --no-deps >/dev/null || exit 1'
+} > "$_opts"
+if bash "$_opts" 2>/dev/null; then
+    ok "T114 embedded getopt accepts --tz/--no-deps (alpine+debian)"
+else bad "T114 embedded getopt accepts --tz/--no-deps (alpine+debian)"; fi
+rm -f "$_emb" "$_opts"
 
 # 清理测试产生的 wrapper 工作目录（下次运行会重建）
 rm -rf /root/.reinstall
