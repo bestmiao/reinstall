@@ -328,8 +328,8 @@ extract_upstream() {
 
 set -eE
 # confhome 已改为本仓库 bestmiao/reinstall 的 conf/ 目录，不再用原仓库。
-confhome=https://raw.githubusercontent.com/bestmiao/reinstall/main/conf
-confhome_cn=https://raw.githubusercontent.com/bestmiao/reinstall/main/conf
+confhome=https://cdn.jsdelivr.net/gh/bestmiao/reinstall@main/conf
+confhome_cn=https://cdn.jsdelivr.net/gh/bestmiao/reinstall@main/conf
 # confhome_cn=https://www.ghproxy.cc/https://raw.githubusercontent.com/bin456789/reinstall/main
 
 # 用于判断 reinstall.sh 和 trans.sh 是否兼容
@@ -6463,7 +6463,7 @@ dry_run() {
     # 不要等到写了引导项、重启后才发现。地址须与内嵌脚本里的 confhome
     # 保持一致（conf/debian.cfg）。
     if [ "$OS" = "debian" ]; then
-        _p="https://raw.githubusercontent.com/bestmiao/reinstall/main/conf/debian.cfg"
+        _p="https://cdn.jsdelivr.net/gh/bestmiao/reinstall@main/conf/debian.cfg"
         if http_ok "$_p"; then
             echo "preseed 地址可达：OK"
         else

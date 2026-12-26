@@ -1,3 +1,3 @@
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/bestmiao/reinstall/main/install.sh 2>/dev/null || wget -qO- https://raw.githubusercontent.com/bestmiao/reinstall/main/install.sh)
+bash <(curl -fsSL --retry 3 https://raw.githubusercontent.com/bestmiao/reinstall/main/install.sh || curl -fsSL https://cdn.jsdelivr.net/gh/bestmiao/reinstall@main/install.sh)
 ```
