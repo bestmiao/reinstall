@@ -1814,9 +1814,61 @@ install_alpine() {
     printf '\n' | chroot /os setup-ntp || true
 
     # 默认安装基本依赖（extra_no_deps=1 时跳过；失败不中断安装）
+    # 注意：整批 apk add 只要有一个包装不上就整批失败、一个都不装
+    # （sudo/htop/socat/bind-tools/lsof 在 community 源，目标系统没开
+    # community 或 chroot 里没 DNS 时整批全灭，装完才发现没依赖）。
+    # 所以：先给目标系统补齐 main+community 和 resolv.conf，整批失败
+    # 再逐个装，最后逐个校验，仍缺的写开机补装脚本重试到装上为止。
     if [ "${no_deps:-}" != 1 ]; then
-        chroot /os apk update || true
-        chroot /os apk add curl wget git vim nano htop zip unzip jq bc socat ca-certificates gnupg openssl iproute2 iptables bind-tools lsof sudo || echo "warning: base deps install failed"
+        _deps_pkgs="bash curl wget git vim nano htop zip unzip jq bc socat ca-certificates gnupg openssl iproute2 iptables bind-tools lsof sudo"
+        mkdir -p /os/etc/apk
+        _deps_ver="v$(cut -d. -f1,2 </os/etc/alpine-release 2>/dev/null || cut -d. -f1,2 </etc/alpine-release)"
+        _deps_mirror=$(grep '^http.*/main$' /os/etc/apk/repositories 2>/dev/null | sed 's,/[^/]*/main$,,' | head -1)
+        [ -n "$_deps_mirror" ] || _deps_mirror=$(grep '^http.*/main$' /etc/apk/repositories 2>/dev/null | sed 's,/[^/]*/main$,,' | head -1)
+        [ -n "$_deps_mirror" ] || _deps_mirror="https://dl-cdn.alpinelinux.org/alpine"
+        grep -q "^http.*/$_deps_ver/main$" /os/etc/apk/repositories 2>/dev/null || echo "$_deps_mirror/$_deps_ver/main" >>/os/etc/apk/repositories
+        grep -q "^http.*/$_deps_ver/community$" /os/etc/apk/repositories 2>/dev/null || echo "$_deps_mirror/$_deps_ver/community" >>/os/etc/apk/repositories
+        if [ -s /etc/resolv.conf ]; then
+            cp -L /etc/resolv.conf /os/etc/resolv.conf || true
+        fi
+        for _i in 1 2 3; do chroot /os apk update && break; sleep 5; done || true
+        if ! chroot /os apk add $_deps_pkgs; then
+            echo "warning: base deps bulk install failed, retrying one by one"
+            for _pkg in $_deps_pkgs; do
+                chroot /os apk add "$_pkg" || echo "warning: apk add $_pkg failed"
+            done
+        fi
+        _deps_missing=""
+        for _pkg in $_deps_pkgs; do
+            chroot /os apk info -e "$_pkg" >/dev/null 2>&1 || _deps_missing="$_deps_missing $_pkg"
+        done
+        if [ -n "$_deps_missing" ]; then
+            echo "warning: base deps still missing:$_deps_missing -- will retry on first boot (log: /var/log/reinstall-deps.log)"
+            mkdir -p /os/etc/local.d
+            cat >/os/etc/local.d/reinstall-deps.start <<'DEPS_EOF'
+#!/bin/sh
+# reinstall: retry base deps until installed, then remove self
+(
+    pkgs="bash curl wget git vim nano htop zip unzip jq bc socat ca-certificates gnupg openssl iproute2 iptables bind-tools lsof sudo"
+    for i in $(seq 1 30); do
+        apk update >>/var/log/reinstall-deps.log 2>&1 || true
+        apk add $pkgs >>/var/log/reinstall-deps.log 2>&1 && break
+        for p in $pkgs; do apk add "$p" >>/var/log/reinstall-deps.log 2>&1 || true; done
+        missing=""
+        for p in $pkgs; do apk info -e "$p" >/dev/null 2>&1 || missing="$missing $p"; done
+        [ -z "$missing" ] && break
+        sleep 20
+    done
+    missing=""
+    for p in $pkgs; do apk info -e "$p" >/dev/null 2>&1 || missing="$missing $p"; done
+    [ -z "$missing" ] && rm -f /etc/local.d/reinstall-deps.start
+) >/dev/null 2>&1 &
+DEPS_EOF
+            chmod +x /os/etc/local.d/reinstall-deps.start
+            chroot /os rc-update add local default || true
+        else
+            echo "base deps installed: $_deps_pkgs"
+        fi
     fi
 
     # 默认开启 BBR + fq（借鉴 Nori 开箱即用；写 sysctl.d 开机生效）
