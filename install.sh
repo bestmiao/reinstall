@@ -17,7 +17,7 @@
 # 警告：重装会清除整块硬盘的全部数据（包括所有分区），执行前请备份！
 # 本脚本用 POSIX sh 编写（不用 bash 专有语法），Alpine/Debian 下都能直接跑.
 
-VERSION="1.2.0"
+VERSION="1.2.1"
 
 WORKDIR="/root/.reinstall"
 
@@ -249,6 +249,43 @@ existing_keys_file() {
     [ -s "$_f" ] && grep -qE '^(ecdsa-sha2-nistp(256|384|521)|ssh-(ed25519|rsa|dss)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) ' "$_f" 2>/dev/null && printf '%s' "$_f"
 }
 
+# SSH 端口校验：1-65535 的纯数字（前导零去掉，如 02222 按 2222）
+normalize_ssh_port() {
+    _p=$(printf '%s' "$1" | sed 's/^0*//')
+    [ -z "$_p" ] && _p=0
+    printf '%s' "$_p"
+}
+
+valid_ssh_port() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    _p=$(normalize_ssh_port "$1")
+    [ "${#_p}" -le 5 ] && [ "$_p" -ge 1 ] && [ "$_p" -le 65535 ]
+}
+
+# 安装时询问 SSH 端口：回车保留默认（当前端口，测不到用 22），
+# 输入新端口即更改。已用 --ssh-port 指定时不问。
+menu_ssh_port() {
+    [ "$SSH_PORT_EXPLICIT" = "1" ] && return 0
+    _def="${SSH_PORT:-22}"
+    while :; do
+        if ! _ans=$(ask "SSH 端口 [直接回车用 $_def，输入新端口可更改]: " "$_def"); then
+            die "输入结束，已取消。"
+        fi
+        if valid_ssh_port "$_ans"; then
+            _ans=$(normalize_ssh_port "$_ans")
+            SSH_PORT="$_ans"
+            if [ "$_ans" != "$_def" ]; then
+                SSH_PORT_PRESERVED=0
+                SSH_PORT_CHANGED=1
+                SSH_PORT_ORIGINAL="$_def"
+                echo "SSH 端口将改为 $_ans。注意：请确认商家安全组/防火墙已放行新端口，否则装完连不上。" >&2
+            fi
+            return 0
+        fi
+        echo "端口无效，请输入 1-65535 的数字。" >&2
+    done
+}
+
 menu_preserve_key() {
     # 已指定 --ssh-key/--password 或 --no-preserve-ssh 时不问
     [ -n "$SSH_KEY" ] && return 0
@@ -283,7 +320,7 @@ confirm() {
     echo "架构：$(arch)"
     echo "主机名：$(hostname 2>/dev/null || echo 未知)"
     if [ "$NO_DEPS" = "1" ]; then echo "基本依赖：不安装"; else echo "基本依赖：安装"; fi
-    echo "SSH 端口：${SSH_PORT:-22}$([ "$SSH_PORT_PRESERVED" = "1" ] && echo '（保留当前端口）')"
+    echo "SSH 端口：${SSH_PORT:-22}$([ "$SSH_PORT_PRESERVED" = "1" ] && echo '（保留当前端口）')$([ "$SSH_PORT_CHANGED" = "1" ] && echo "（已更改，原端口 $SSH_PORT_ORIGINAL，请确认安全组/防火墙已放行新端口）")"
     if [ "$PRESERVE_KEY" = "1" ]; then echo "SSH 登录：保留现有公钥（密码登录关闭）"; fi
     echo "时区：${TZ_NAME:-Etc/UTC}$([ "$TZ_PRESERVED" = "1" ] && echo '（保留当前时区）')"
     echo "装后优化：BBR+fq、NTP 对时、常用工具（nano/zip/bc 等）"
@@ -6492,7 +6529,7 @@ usage() {
     --version 版本       目标版本（见上）
     --password 密码      设置 root 密码（不填则由重装脚本提示，留空随机生成）
     --ssh-key 公钥       设置 SSH 登录公钥（用公钥时密码为空）
-    --ssh-port 端口      修改 SSH 端口（默认保留当前 SSH 端口，测不到用 22）
+    --ssh-port 端口      修改 SSH 端口（交互安装时会询问：回车保留当前 SSH 端口，测不到用 22，输入新端口即更改；用本参数指定则不再询问）
     --preserve-ssh-key   保留现有 /root/.ssh/authorized_keys 公钥登录（交互时默认询问）
     --no-preserve-ssh    不保留现有 SSH 端口和公钥
     --tz 时区            新系统时区，如 Asia/Shanghai（默认保留当前时区）
@@ -6522,6 +6559,9 @@ NO_DEPS=0
 PRESERVE_KEY=0
 NO_PRESERVE_SSH=0
 SSH_PORT_PRESERVED=0
+SSH_PORT_EXPLICIT=0
+SSH_PORT_CHANGED=0
+SSH_PORT_ORIGINAL=""
 TZ_NAME=""
 TZ_PRESERVED=0
 INTERACTIVE=0
@@ -6537,8 +6577,8 @@ while [ $# -gt 0 ]; do
         --password=*) PASSWORD="${1#--password=}"; shift ;;
         --ssh-key) SSH_KEY="$2"; shift 2 ;;
         --ssh-key=*) SSH_KEY="${1#--ssh-key=}"; shift ;;
-        --ssh-port) SSH_PORT="$2"; shift 2 ;;
-        --ssh-port=*) SSH_PORT="${1#--ssh-port=}"; shift ;;
+        --ssh-port) SSH_PORT="$2"; SSH_PORT_EXPLICIT=1; shift 2 ;;
+        --ssh-port=*) SSH_PORT="${1#--ssh-port=}"; SSH_PORT_EXPLICIT=1; shift ;;
         --dry-run|--check) DRY_RUN=1; shift ;;
         --yes) YES=1; shift ;;
         --no-deps) NO_DEPS=1; shift ;;
@@ -6590,10 +6630,16 @@ if [ -z "$VER" ]; then
 fi
 is_supported_version "$OS" "$VER" || die "不支持的版本：$OS $VER（支持：alpine $ALPINE_VERSIONS；debian $DEBIAN_VERSIONS）"
 
+# 显式 --ssh-port 先校验，别装完才发现端口无效登不进
+if [ -n "$SSH_PORT" ]; then
+    valid_ssh_port "$SSH_PORT" || die "无效 SSH 端口：$SSH_PORT（请输入 1-65535 的数字）"
+    SSH_PORT=$(normalize_ssh_port "$SSH_PORT")
+fi
+
 # 保留当前 SSH 端口与时区（显式参数优先；--no-preserve-ssh 关闭端口保留）
 if [ -z "$SSH_PORT" ] && [ "$NO_PRESERVE_SSH" != "1" ]; then
     _detected_port=$(detect_ssh_port || true)
-    if [ -n "$_detected_port" ] && [ "$_detected_port" != "22" ]; then
+    if [ -n "$_detected_port" ] && [ "$_detected_port" != "22" ] && valid_ssh_port "$_detected_port"; then
         SSH_PORT="$_detected_port"
         SSH_PORT_PRESERVED=1
     fi
@@ -6619,6 +6665,7 @@ if [ "$DRY_RUN" = "1" ]; then
 fi
 
 if [ "$INTERACTIVE" = "1" ]; then
+    menu_ssh_port
     menu_deps
     menu_preserve_key
 fi
@@ -6646,10 +6693,11 @@ fi
 echo ""
 echo "========== 已设置重装 =========="
 echo "目标系统：$OS $VER"
+echo "SSH 端口：${SSH_PORT:-22}$([ "$SSH_PORT_CHANGED" = "1" ] && echo "（已更改，原端口 $SSH_PORT_ORIGINAL，请确认安全组/防火墙已放行新端口）")"
 if [ "$NO_DEPS" = "1" ]; then echo "基本依赖：不安装"; else echo "基本依赖：重装后自动安装（curl/wget/git/vim 等）"; fi
 echo "重装脚本已设置好下次启动项。接下来："
 echo "  1) 重启机器：reboot"
 echo "  2) 重启后自动开始安装，约几分钟到十几分钟。"
-echo "  3) 安装完成后用 root 登录 SSH（密码是上面重装脚本显示的那个）。"
+echo "  3) 安装完成后用 root 登录 SSH 端口 ${SSH_PORT:-22}（密码是上面重装脚本显示的那个）。"
 echo "取消重装（重启前有效）：bash $WORKDIR/reinstall.sh reset"
 echo "安装进度：安装期间可用 SSH 连入查看日志，或用商家后台 VNC 查看。"
