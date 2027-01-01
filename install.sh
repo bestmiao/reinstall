@@ -17,7 +17,7 @@
 # 警告：重装会清除整块硬盘的全部数据（包括所有分区），执行前请备份！
 # 本脚本用 POSIX sh 编写（不用 bash 专有语法），Alpine/Debian 下都能直接跑.
 
-VERSION="1.2.3"
+VERSION="1.2.4"
 
 WORKDIR="/root/.reinstall"
 
@@ -28,7 +28,9 @@ ALPINE_DEFAULT="3.25"
 DEBIAN_DEFAULT="13"
 
 # 仅供测试：REINSTALL_FAKE_EUID 设为非 0 时模拟非 root；REINSTALL_OVERRIDE_SH 指定要调用的
-# 重装脚本路径（默认用内嵌脚本），用于测试参数透传。正常使用不要设置这两个变量。
+# 重装脚本路径（默认用内嵌脚本），用于测试参数透传；REINSTALL_FAKE_LIVE=1/0 模拟
+# 是否在 Live OS；REINSTALL_TRANS_PATH 指定上次安装程序路径；REINSTALL_FAKE_TRANS_RUNNING=1
+# 模拟安装程序还在运行。正常使用不要设置这些变量。
 
 die() {
     echo "错误：$*" >&2
@@ -70,6 +72,83 @@ check_container() {
     if [ -r /proc/1/cgroup ] && grep -qE 'docker|lxc|kubepods' /proc/1/cgroup 2>/dev/null; then
         die "容器（Docker / LXC）里不支持重装，请用实体机或 KVM/Xen 等虚拟机。"
     fi
+}
+
+# 是否在 Live OS（内存系统）里：根目录是 tmpfs，与内嵌上游脚本的判定一致。
+# 装到硬盘的系统根目录在硬盘分区上，不会是 tmpfs。
+is_live_os() {
+    case "${REINSTALL_FAKE_LIVE:-}" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    mount 2>/dev/null | grep -q 'tmpfs on / type tmpfs'
+}
+
+# 上次重装第二阶段的安装程序：Alpine Live 里是 /etc/local.d/trans.start，
+# Debian 安装环境里是 /trans.sh。找到则打印路径。
+find_trans_script() {
+    if [ -n "${REINSTALL_TRANS_PATH:-}" ]; then
+        [ -f "$REINSTALL_TRANS_PATH" ] && printf '%s' "$REINSTALL_TRANS_PATH"
+        return 0
+    fi
+    for _p in /etc/local.d/trans.start /trans.sh; do
+        if [ -f "$_p" ]; then
+            printf '%s' "$_p"
+            return 0
+        fi
+    done
+    return 0
+}
+
+# 安装程序（或它调用的 setup-disk）是否还在运行。还在跑时绝不能重复运行。
+trans_is_running() {
+    [ "${REINSTALL_FAKE_TRANS_RUNNING:-}" = "1" ] && return 0
+    ps aux 2>/dev/null | grep -qE '[t]rans\.(start|sh)|[s]etup-disk'
+}
+
+# 在 Live OS 里不能重新走一键重装菜单：内嵌上游脚本会直接报英文错
+# "Can't run this script in Live OS."。这说明上次重装的第二阶段（在
+# Live OS 里把系统装到硬盘）没有完成，机器停在了内存系统里，内存里
+# 装的东西一重启就消失。菜单之前先说清，并提供续跑上次安装程序。
+check_live_os() {
+    is_live_os || return 0
+    echo "" >&2
+    echo "========== 当前是 Live OS（内存系统）==========" >&2
+    echo "这台机器现在运行的不是装到硬盘的系统，而是重装时临时进入的" >&2
+    echo "Live OS 内存系统。说明上次重装的第二阶段没有完成装盘。" >&2
+    echo "注意：现在内存里装的东西一重启就会全部消失，先不要重启。" >&2
+    echo "在 Live OS 里不能重新跑一键重装菜单。" >&2
+    _trans=$(find_trans_script)
+    if [ -z "$_trans" ]; then
+        die "没找到上次重装的安装程序（/etc/local.d/trans.start 或 /trans.sh），无法续跑。请先用商家后台重装一个硬盘系统，再跑一键命令；也可以先看日志：tail -fn+1 /reinstall.log"
+    fi
+    if trans_is_running; then
+        die "检测到上次的安装程序还在运行，不要重复运行，也不要重启。看进度：tail -fn+1 /reinstall.log"
+    fi
+    echo "" >&2
+    echo "检测到上次重装的安装程序：$_trans" >&2
+    echo "续跑它会继续把系统装到硬盘，设置沿用上次重装的（系统/密码/SSH 端口等），" >&2
+    echo "本次输入的系统、版本、SSH 端口不会生效。整块硬盘数据会被清除，装完自动重启。" >&2
+    echo "想改设置的话，请取消后用商家后台先重装一个硬盘系统，再跑一键命令。" >&2
+    if [ "$YES" != "1" ]; then
+        if ! _ans=$(ask "确认续跑安装请输入 y（其他输入取消）: " "y"); then
+            die "已取消。先不要重启；想续跑随时再跑一键命令，想改设置请用商家后台先重装一个硬盘系统。"
+        fi
+        case "$_ans" in
+            [Yy]|[Yy][Ee][Ss]) ;;
+            *) die "已取消。先不要重启；想续跑随时再跑一键命令，想改设置请用商家后台先重装一个硬盘系统。" ;;
+        esac
+    fi
+    info "正在续跑安装程序：sh $_trans（日志：tail -fn+1 /reinstall.log）"
+    sh "$_trans"
+    _rc=$?
+    if [ "$_rc" -ne 0 ]; then
+        die "安装程序退出（代码 $_rc），未完成装盘。请看日志：tail -fn+1 /reinstall.log。先不要重启，修好后可再跑一键命令续跑。"
+    fi
+    echo ""
+    echo "========== 安装程序已完成 =========="
+    echo "通常会自动重启进入新系统；如果没有重启，请手动执行：reboot"
+    exit 0
 }
 
 # 确保 curl 或 wget 可用；没有就用系统包管理器装（脚本自身装依赖，一键命令本身不装依赖）
@@ -6609,6 +6688,7 @@ OS=$(printf '%s' "$OS" | tr 'A-Z' 'a-z')
 if [ "$DRY_RUN" = "0" ]; then
     check_root
     check_container
+    check_live_os
 fi
 ensure_downloader
 
