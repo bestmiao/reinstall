@@ -17,7 +17,7 @@
 # 警告：重装会清除整块硬盘的全部数据（包括所有分区），执行前请备份！
 # 本脚本用 POSIX sh 编写（不用 bash 专有语法），Alpine/Debian 下都能直接跑.
 
-VERSION="1.2.2"
+VERSION="1.2.3"
 
 WORKDIR="/root/.reinstall"
 

@@ -652,6 +652,23 @@ EOF
     fi
 }
 
+restore_target_motd() {
+    # setup-disk 会把 live 的 /etc/motd（Reinstalling...）复制进目标系统。
+    # 原来靠往 setup-disk 里插一行恢复默认 motd，但 insert_into_file 要求
+    # 匹配行恰好出现 1 次，新版 setup-disk 里 cleanup_chroot_mounts "$mnt"
+    # 出现多次时插入静默失败，装完登录还显示 Reinstalling...。
+    # 这里在 setup-disk 跑完后直接恢复，不依赖 setup-disk 内部实现。
+    if [ -f /os/etc/motd.orig ]; then
+        mv -f /os/etc/motd.orig /os/etc/motd
+    elif [ -f /etc/motd.orig ]; then
+        cp -f /etc/motd.orig /os/etc/motd
+        rm -f /os/etc/motd.orig
+    elif grep -qs '^Reinstalling' /os/etc/motd; then
+        # 备份丢了也不能把 Reinstalling 提示留在新系统里
+        true >/os/etc/motd
+    fi
+}
+
 umount_all() {
     dirs="/mnt /os /iso /wim /wim-tmp /installer /nbd /nbd-boot /nbd-efi /nbd-test /root /nix"
     regex=$(echo "$dirs" | sed 's, ,|,g')
@@ -1755,6 +1772,9 @@ install_alpine() {
     export BOOTLOADER="grub"
     setup-disk -m sys -k $kernel_flavor /os
 
+    # 恢复目标系统默认 motd（去掉 live 的 Reinstalling... 提示）
+    restore_target_motd
+
     # 删除 setup-disk 时自动安装的包
     apk del e2fsprogs dosfstools efibootmgr grub*
 
@@ -1944,6 +1964,9 @@ DEPS_EOF
             rm /os/swapfile
         fi
     fi
+
+    # 兜底：确保新系统登录不显示 Reinstalling...
+    restore_target_motd
 }
 
 get_cpu_vendor() {
