@@ -11,6 +11,10 @@ set -eE
 # 用于判断 reinstall.sh 和 trans.sh 是否兼容
 # shellcheck disable=SC2034
 SCRIPT_VERSION=4BACD833-A585-23BA-6CBB-9AA4E08E0005
+# wrapper 续跑前下载最新 trans.sh 时靠这个标记确认拿到的是带
+# umount busy 修复的版本（CDN 缓存的旧版没有这个标记）。
+# shellcheck disable=SC2034
+TRANS_UMOUNT_BUSY_FIX=1
 
 TRUE=0
 FALSE=1
@@ -669,15 +673,100 @@ restore_target_motd() {
     fi
 }
 
-umount_all() {
-    dirs="/mnt /os /iso /wim /wim-tmp /installer /nbd /nbd-boot /nbd-efi /nbd-test /root /nix"
-    regex=$(echo "$dirs" | sed 's, ,|,g')
-    if mounts=$(mount | grep -Ew "on $regex" | awk '{print $3}' | tac); then
-        for mount in $mounts; do
-            echo "umount $mount"
-            umount $mount
+# 当前所有挂载点，一行一个
+mount_points() {
+    mount 2>/dev/null | awk '$2 == "on" {print $3}'
+}
+
+is_mounted() {
+    mount_points | grep -Fxq "$1"
+}
+
+# 终止正在占用某挂载点的残留进程（上次安装中断后 chroot 里的
+# apk/setup-disk 等还占着 /os/dev 下的设备文件，umount 就报
+# Resource busy）。只看 cwd/root/exe/fd 指向该挂载点下的进程；
+# 不杀自己、祖先进程（用户的登录会话）和 PID 1。
+kill_mount_users() {
+    local mount_point=$1 signal pid proc link ancestors found
+    case "$mount_point" in
+    / | /root) return 0 ;;
+    esac
+    ancestors=" 1 "
+    pid=$$
+    while [ "$pid" -gt 1 ] 2>/dev/null; do
+        ancestors="$ancestors$pid "
+        pid=$(awk '/^PPid:/ {print $2}' "/proc/$pid/status" 2>/dev/null)
+        [ -n "$pid" ] || break
+    done
+    for signal in TERM KILL; do
+        found=0
+        for proc in /proc/[0-9]*; do
+            pid=${proc#/proc/}
+            case "$ancestors" in
+            *" $pid "*) continue ;;
+            esac
+            for link in "$proc/cwd" "$proc/root" "$proc/exe" "$proc"/fd/*; do
+                link=$(readlink "$link" 2>/dev/null) || continue
+                link=${link% (deleted)}
+                case "$link" in
+                "$mount_point" | "$mount_point"/*)
+                    echo "kill -$signal $pid (using $mount_point)"
+                    kill -"$signal" "$pid" 2>/dev/null || true
+                    found=1
+                    break
+                    ;;
+                esac
+            done
         done
+        [ "$found" = 1 ] || break
+        sleep 1
+    done
+}
+
+# 卸载一个挂载点，busy 时不直接退出：重试 → 终止占用进程 →
+# 再重试 → 懒卸载兜底。全部失败才返回非 0（分区格式化前必须
+# 确认旧挂载真的没了，不能带着挂载继续）。
+umount_robust() {
+    local mount_point=$1
+    is_mounted "$mount_point" || return 0
+    echo "umount $mount_point"
+    umount "$mount_point" 2>/dev/null && return 0
+    sleep 1
+    is_mounted "$mount_point" || return 0
+    umount "$mount_point" 2>/dev/null && return 0
+    warn "umount $mount_point busy, terminating processes using it"
+    kill_mount_users "$mount_point"
+    is_mounted "$mount_point" || return 0
+    umount "$mount_point" 2>/dev/null && return 0
+    sleep 1
+    is_mounted "$mount_point" || return 0
+    umount "$mount_point" 2>/dev/null && return 0
+    warn "umount $mount_point still busy, lazy umount"
+    umount -l "$mount_point" 2>/dev/null && return 0
+    is_mounted "$mount_point" || return 0
+    error "umount $mount_point failed (resource busy)"
+    return 1
+}
+
+# 卸载所有匹配正则的挂载点，按路径深度从深到浅（子挂载先卸，
+# 例如 /os/dev/pts、/os/sys/firmware/efi/efivars 先于父目录）。
+umount_matching() {
+    local regex=$1 mounts mount_point
+    mounts=$(mount_points | grep -E "$regex" |
+        awk '{n = gsub(/\//, "/"); print n, length($0), $0}' |
+        sort -k1,1nr -k2,2nr | cut -d' ' -f3-)
+    for mount_point in $mounts; do
+        umount_robust "$mount_point" || return 1
+    done
+    if mount_points | grep -Eq "$regex"; then
+        error "old mounts still present: $(mount_points | grep -E "$regex" | tr '\n' ' ')"
+        return 1
     fi
+    return 0
+}
+
+umount_all() {
+    umount_matching '^/(mnt|os|iso|wim|wim-tmp|installer|nbd|nbd-boot|nbd-efi|nbd-test|root|nix)(/|$)'
 }
 
 # 可能脚本不是首次运行，先清理之前的残留
@@ -3559,15 +3648,9 @@ create_part() {
 umount_pseudo_fs() {
     local os_dir
     os_dir=$(realpath "$1")
-
-    dirs="/proc /sys /dev /run"
-    regex=$(echo "$dirs" | sed 's, ,|,g')
-    if mounts=$(mount | grep -Ew "on $os_dir($regex)" | awk '{print $3}' | tac); then
-        for mount in $mounts; do
-            echo "umount $mount"
-            umount $mount
-        done
-    fi
+    # 与 umount_all 共用健壮卸载：busy 时终止占用进程/懒卸载，
+    # 不再一次失败就退出。子挂载（dev/pts、efivars）先卸。
+    umount_matching "^$(echo "$os_dir" | sed 's/\./\\./g')/(proc|sys|dev|run)(/|$)"
 }
 
 mount_pseudo_fs() {

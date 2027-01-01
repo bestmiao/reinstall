@@ -17,7 +17,7 @@
 # 警告：重装会清除整块硬盘的全部数据（包括所有分区），执行前请备份！
 # 本脚本用 POSIX sh 编写（不用 bash 专有语法），Alpine/Debian 下都能直接跑.
 
-VERSION="1.2.4"
+VERSION="1.2.5"
 
 WORKDIR="/root/.reinstall"
 
@@ -30,7 +30,8 @@ DEBIAN_DEFAULT="13"
 # 仅供测试：REINSTALL_FAKE_EUID 设为非 0 时模拟非 root；REINSTALL_OVERRIDE_SH 指定要调用的
 # 重装脚本路径（默认用内嵌脚本），用于测试参数透传；REINSTALL_FAKE_LIVE=1/0 模拟
 # 是否在 Live OS；REINSTALL_TRANS_PATH 指定上次安装程序路径；REINSTALL_FAKE_TRANS_RUNNING=1
-# 模拟安装程序还在运行。正常使用不要设置这些变量。
+# 模拟安装程序还在运行；REINSTALL_NO_TRANS_UPDATE=1 跳过续跑前更新安装程序；
+# REINSTALL_TRANS_UPDATE_URLS 覆盖更新下载地址。正常使用不要设置这些变量。
 
 die() {
     echo "错误：$*" >&2
@@ -106,6 +107,48 @@ trans_is_running() {
     ps aux 2>/dev/null | grep -qE '[t]rans\.(start|sh)|[s]etup-disk'
 }
 
+# 续跑前先把安装程序更新到最新版：机器上留的是上次重装时的旧
+# trans.sh，只修仓库没用，续跑还是旧代码（例如 umount busy 直接
+# 退出）。raw 优先、jsDelivr 备用；下载到的必须带修复标记且
+# SCRIPT_VERSION 与现有安装程序一致才替换，配置在 /configs 和
+# 内核命令行里，不受替换影响。下载失败就用现有版本续跑，不阻断。
+update_trans_script() {
+    [ "${REINSTALL_NO_TRANS_UPDATE:-}" = "1" ] && return 0
+    _urls="${REINSTALL_TRANS_UPDATE_URLS:-https://raw.githubusercontent.com/bestmiao/reinstall/main/conf/trans.sh https://cdn.jsdelivr.net/gh/bestmiao/reinstall@main/conf/trans.sh}"
+    _ver=$(grep -m1 '^SCRIPT_VERSION=' "$_trans" 2>/dev/null | cut -d= -f2)
+    _tmp=$(mktemp 2>/dev/null) || return 0
+    for _url in $_urls; do
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL --retry 2 --connect-timeout 10 --max-time 60 -o "$_tmp" "$_url" 2>/dev/null
+        elif command -v wget >/dev/null 2>&1; then
+            wget -q -T 60 -O "$_tmp" "$_url" 2>/dev/null
+        else
+            break
+        fi
+        if [ -s "$_tmp" ] && grep -q '^TRANS_UMOUNT_BUSY_FIX=1' "$_tmp" &&
+            { [ -z "$_ver" ] || grep -q "^SCRIPT_VERSION=$_ver\$" "$_tmp"; }; then
+            if cp "$_tmp" "$_trans.new" 2>/dev/null && mv "$_trans.new" "$_trans" 2>/dev/null; then
+                chmod +x "$_trans" 2>/dev/null
+                # 另一份副本（trans.start / /trans.sh）一并同步，
+                # 免得下次续跑又拿到旧的。测试指定路径时不碰真实路径。
+                if [ -z "${REINSTALL_TRANS_PATH:-}" ]; then
+                    for _p in /etc/local.d/trans.start /trans.sh; do
+                        if [ -f "$_p" ] && [ "$_p" != "$_trans" ]; then
+                            cp "$_trans" "$_p" 2>/dev/null && chmod +x "$_p" 2>/dev/null
+                        fi
+                    done
+                fi
+                info "已把安装程序更新到最新版（修复 umount busy）。"
+                rm -f "$_tmp"
+                return 0
+            fi
+        fi
+    done
+    warn "没能下载最新安装程序（网络问题或镜像缓存旧版），用现有版本续跑；如果再报 umount busy，稍后再跑一键命令即可拿到修复。"
+    rm -f "$_tmp"
+    return 0
+}
+
 # 在 Live OS 里不能重新走一键重装菜单：内嵌上游脚本会直接报英文错
 # "Can't run this script in Live OS."。这说明上次重装的第二阶段（在
 # Live OS 里把系统装到硬盘）没有完成，机器停在了内存系统里，内存里
@@ -139,6 +182,7 @@ check_live_os() {
             *) die "已取消。先不要重启；想续跑随时再跑一键命令，想改设置请用商家后台先重装一个硬盘系统。" ;;
         esac
     fi
+    update_trans_script
     info "正在续跑安装程序：sh $_trans（日志：tail -fn+1 /reinstall.log）"
     sh "$_trans"
     _rc=$?
